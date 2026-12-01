@@ -394,9 +394,6 @@ export default async function devApiHandler(request, response) {
       }
       const data = records.get(collection).get(id);
       if (!data) return send(response, 404, { error: 'Registro não encontrado.' });
-      if (collection === 'lancamentos' && data.cofre && data.cofre !== 'manual') {
-        return send(response, 400, { error: 'Movimentações do COFRE não podem ser excluídas.' });
-      }
       deletionAudit.push({
         id: deletionAudit.length + 1,
         collection,

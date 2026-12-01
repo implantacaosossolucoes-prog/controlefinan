@@ -702,12 +702,6 @@ export default async function handler(request, response) {
       if (!reason || reason.length > 1000 || reason.includes('\0')) {
         return send(response, 400, { error: 'Informe uma justificativa de até 1.000 caracteres para excluir o registro.' });
       }
-      if (collection === 'lancamentos') {
-        const existing = await getMovementData(id);
-        if (existing?.cofre && existing.cofre !== 'manual') {
-          return send(response, 400, { error: 'Movimentações do COFRE não podem ser excluídas; registre uma transferência inversa para corrigir o saldo.' });
-        }
-      }
       await supabaseRequest('/rpc/delete_record', {
         method: 'POST',
         headers: { Prefer: 'return=minimal' },

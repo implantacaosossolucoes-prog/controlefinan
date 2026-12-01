@@ -329,8 +329,8 @@ begin
       'cofre-manual-initial',
       jsonb_build_object(
         'type', 'in',
-        'value', greatest(current_balance, 0),
-        'desc', 'Saldo manual inicial do COFRE',
+        'value', greatest(opening_balance, 0),
+        'desc', 'Saldo manual inicial migrado para o COFRE',
         'cat', 'COFRE',
         'date', current_date::text,
         'who', '',

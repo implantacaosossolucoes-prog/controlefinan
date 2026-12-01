@@ -720,32 +720,38 @@ test('COFRE withdrawals report insufficient funds and cannot bypass the atomic r
   }
 });
 
-test('COFRE movements cannot be edited or deleted through the generic record routes', async () => {
+test('COFRE movements cannot be edited but can be deleted with the standard audit trail', async () => {
   const cookie = await loginCookie();
   const previousFetch = globalThis.fetch;
   const calls = [];
-  globalThis.fetch = async url => {
-    calls.push(String(url));
-    return new Response(JSON.stringify([{ data: { type: 'out', value: 100, cofre: 'deposit' } }]), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' }
-    });
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), options });
+    if (!options) {
+      return new Response(JSON.stringify([{ data: { type: 'in', value: 1, cofre: 'withdrawal' } }]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    return new Response(null, { status: 204 });
   };
   try {
     const id = 'movement-1';
     const edited = await request('PUT', `/api/records?collection=lancamentos&id=${id}`, {
-      data: { type: 'out', value: 90, date: '2026-11-12' }
+      data: { type: 'in', value: 2, date: '2026-11-12', cofre: 'withdrawal' }
     }, cookie);
     assert.equal(edited.statusCode, 400);
     assert.match(edited.json().error, /não podem ser editad/i);
 
     const deleted = await request('DELETE', `/api/records?collection=lancamentos&id=${id}`, {
-      reason: 'Corrigir lançamento'
+      reason: 'Retirada lançada por engano'
     }, cookie);
-    assert.equal(deleted.statusCode, 400);
-    assert.match(deleted.json().error, /não podem ser excluídas/i);
-    assert.equal(calls.length, 2);
-    assert.ok(calls.every(url => /\/rest\/v1\/records\?/.test(url)));
+    assert.equal(deleted.statusCode, 200);
+    assert.equal(calls.length, 3);
+    assert.match(calls[2].url, /\/rest\/v1\/rpc\/delete_record$/);
+    const auditPayload = JSON.parse(calls[2].options.body);
+    assert.equal(auditPayload.p_collection, 'lancamentos');
+    assert.equal(auditPayload.p_record_id, id);
+    assert.equal(auditPayload.p_reason, 'Retirada lançada por engano');
   } finally {
     globalThis.fetch = previousFetch;
   }
