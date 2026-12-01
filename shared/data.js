@@ -49,7 +49,10 @@ export function validateRecordData(collection, id, data, today = new Date()) {
       || !validDate(data.date) || !validText(data.desc) || !validText(data.cat) || !validText(data.who)
       || (data.cropSeasonId !== undefined && !validRecordId(data.cropSeasonId))
       || (data.cropPlotId !== undefined && !validRecordId(data.cropPlotId))
-      || ((data.cropSeasonId !== undefined || data.cropPlotId !== undefined) && data.type !== 'out')) {
+      || ((data.cropSeasonId !== undefined || data.cropPlotId !== undefined) && data.type !== 'out')
+      || (data.cofre !== undefined && (!['deposit', 'withdrawal'].includes(data.cofre)
+        || data.type !== (data.cofre === 'deposit' ? 'out' : 'in')
+        || data.cropSeasonId !== undefined || data.cropPlotId !== undefined))) {
       return 'invalid-movement';
     }
   } else if (collection === 'contas') {
@@ -170,11 +173,13 @@ export function prepareBackup(backup, today = new Date()) {
 export function calculateFinance(initial, items, selectedMonth = '', now = new Date()) {
   let income = 0;
   let expenses = 0;
+  let cofreBalance = 0;
   const categories = {};
   const periodItems = items.filter(item => !selectedMonth
     || (typeof item.date === 'string' && item.date.startsWith(selectedMonth)));
   for (const item of periodItems) {
     if (!Number.isFinite(item.value)) continue;
+    if (item.cofre === 'deposit' || item.cofre === 'withdrawal') continue;
     if (item.type === 'in') income += item.value;
     else if (item.type === 'out') {
       expenses += item.value;
@@ -182,9 +187,12 @@ export function calculateFinance(initial, items, selectedMonth = '', now = new D
       categories[category] = (categories[category] || 0) + item.value;
     }
   }
-  const accumulated = initial + items.reduce((total, item) => total + (Number.isFinite(item.value)
-    ? item.type === 'in' ? item.value : item.type === 'out' ? -item.value : 0
-    : 0), 0);
+  const accumulated = initial + items.reduce((total, item) => {
+    if (!Number.isFinite(item.value)) return total;
+    if (item.cofre === 'deposit') cofreBalance += item.value;
+    else if (item.cofre === 'withdrawal') cofreBalance -= item.value;
+    return total + (item.type === 'in' ? item.value : item.type === 'out' ? -item.value : 0);
+  }, 0);
   const [year, month] = /^\d{4}-\d{2}$/.test(selectedMonth)
     ? selectedMonth.split('-').map(Number)
     : [now.getFullYear(), now.getMonth() + 1];
@@ -198,7 +206,7 @@ export function calculateFinance(initial, items, selectedMonth = '', now = new D
     const entry = trendByMonth.get(item.date.slice(0, 7));
     if (entry) entry.balance += item.type === 'in' ? item.value : -item.value;
   }
-  return { income, expenses, periodBalance: income - expenses, accumulated, categories, trend };
+  return { income, expenses, periodBalance: income - expenses, accumulated, cofreBalance, categories, trend };
 }
 
 export function buildCsv(columns, rows) {

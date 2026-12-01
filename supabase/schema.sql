@@ -270,6 +270,59 @@ $$;
 revoke all on function public.pay_bill(text, text, text, date, text) from public, anon, authenticated;
 grant execute on function public.pay_bill(text, text, text, date, text) to service_role;
 
+create or replace function public.withdraw_cofre(p_record_id text, p_data jsonb)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  cofre_balance numeric;
+  withdrawal_value numeric;
+begin
+  if p_record_id is null or p_record_id !~ '^[A-Za-z0-9_-]{1,128}$'
+    or jsonb_typeof(p_data) is distinct from 'object'
+    or p_data ->> 'type' is distinct from 'in'
+    or p_data ->> 'cofre' is distinct from 'withdrawal'
+    or jsonb_typeof(p_data -> 'value') is distinct from 'number' then
+    raise exception 'Invalid cofre withdrawal';
+  end if;
+
+  withdrawal_value := (p_data ->> 'value')::numeric;
+  if withdrawal_value <= 0 or withdrawal_value > 1000000000000 then
+    raise exception 'Invalid cofre withdrawal';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtext('controlefinan.cofre')::bigint);
+
+  select coalesce(sum(
+    case
+      when data ->> 'cofre' = 'deposit'
+        and data ->> 'type' = 'out'
+        and jsonb_typeof(data -> 'value') = 'number'
+        then (data ->> 'value')::numeric
+      when data ->> 'cofre' = 'withdrawal'
+        and data ->> 'type' = 'in'
+        and jsonb_typeof(data -> 'value') = 'number'
+        then -(data ->> 'value')::numeric
+      else 0
+    end
+  ), 0)
+  into cofre_balance
+  from public.records
+  where collection = 'lancamentos'
+    and data ->> 'cofre' in ('deposit', 'withdrawal');
+
+  if withdrawal_value > cofre_balance then
+    raise exception 'Insufficient cofre balance' using errcode = 'P0001';
+  end if;
+
+  insert into public.records (collection, id, data)
+  values ('lancamentos', p_record_id, p_data);
+end;
+$$;
+revoke all on function public.withdraw_cofre(text, jsonb) from public, anon, authenticated;
+grant execute on function public.withdraw_cofre(text, jsonb) to service_role;
+
 create or replace function public.set_records_updated_at()
 returns trigger
 language plpgsql

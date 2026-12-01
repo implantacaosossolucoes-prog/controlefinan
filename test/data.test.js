@@ -36,6 +36,23 @@ test('monthly indicators, accumulated balance and trend reconcile with movements
   assert.equal(allTime.accumulated, 1390);
 });
 
+test('COFRE transfers change available and saved balances without counting as income or expense', () => {
+  const items = [
+    { type: 'in', value: 500, date: '2026-03-01' },
+    { type: 'out', value: 100, date: '2026-03-02', cat: 'COFRE', cofre: 'deposit' },
+    { type: 'out', value: 50, date: '2026-03-03', cat: 'Alimentação' },
+    { type: 'in', value: 25, date: '2026-03-04', cat: 'COFRE', cofre: 'withdrawal' }
+  ];
+
+  const result = calculateFinance(200, items, '2026-03', new Date(2026, 2, 1));
+  assert.equal(result.income, 500);
+  assert.equal(result.expenses, 50);
+  assert.equal(result.periodBalance, 450);
+  assert.equal(result.accumulated, 575);
+  assert.equal(result.cofreBalance, 75);
+  assert.deepEqual(result.categories, { Alimentação: 50 });
+});
+
 test('CSV escaping quotes cells and prevents formula execution in text', () => {
   const csv = buildCsv(['descricao', 'valor'], [
     { descricao: '=HYPERLINK("https://bad")', valor: 12.5 },
@@ -210,6 +227,23 @@ test('crop records validate plots, seasons, field activities and linked finance 
   }, today), null);
   assert.equal(validateRecordData('lancamentos', 'expense-2', {
     type: 'in', value: 120, date: '2026-01-03', cropSeasonId: 'season-1'
+  }, today), 'invalid-movement');
+});
+
+test('COFRE ledger records require a matching deposit or withdrawal direction', () => {
+  const today = new Date(2026, 0, 5);
+  const movement = { value: 50, date: '2026-01-03', desc: 'Transferência' };
+  assert.equal(validateRecordData('lancamentos', 'deposit-1', {
+    ...movement, type: 'out', cofre: 'deposit'
+  }, today), null);
+  assert.equal(validateRecordData('lancamentos', 'withdrawal-1', {
+    ...movement, type: 'in', cofre: 'withdrawal'
+  }, today), null);
+  assert.equal(validateRecordData('lancamentos', 'invalid-deposit', {
+    ...movement, type: 'in', cofre: 'deposit'
+  }, today), 'invalid-movement');
+  assert.equal(validateRecordData('lancamentos', 'invalid-withdrawal', {
+    ...movement, type: 'out', cofre: 'withdrawal'
   }, today), 'invalid-movement');
 });
 

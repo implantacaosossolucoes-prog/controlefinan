@@ -195,7 +195,10 @@ async function supabaseRequest(path, options = {}) {
     }
     throw Object.assign(
       new Error(`Supabase request failed with HTTP ${response.status} ${code}`),
-      { publicMessage: `O Supabase recusou a operação (HTTP ${response.status}${code ? `, ${code}` : ''}). Confira se a tabela records e o schema foram configurados.` }
+      {
+        supabaseCode: code,
+        publicMessage: `O Supabase recusou a operação (HTTP ${response.status}${code ? `, ${code}` : ''}). Confira se a tabela records e o schema foram configurados.`
+      }
     );
   }
   const text = await response.text();
@@ -241,6 +244,12 @@ function calfPhotoKey(id, kind) {
 
 async function getCalfData(id) {
   const query = new URLSearchParams({ select: 'data', collection: 'eq.bezerros', id: `eq.${id}` });
+  const rows = await supabaseRequest(`?${query}`);
+  return rows[0]?.data || null;
+}
+
+async function getMovementData(id) {
+  const query = new URLSearchParams({ select: 'data', collection: 'eq.lancamentos', id: `eq.${id}` });
   const rows = await supabaseRequest(`?${query}`);
   return rows[0]?.data || null;
 }
@@ -297,6 +306,7 @@ export default async function handler(request, response) {
       'location-history': ['GET', 'POST'],
       restore: ['POST'],
       'pay-bill': ['POST'],
+      'cofre-withdraw': ['POST'],
       'calf-photos': ['GET', 'POST', 'DELETE'],
       'maps-config': ['GET'],
       weather: ['GET']
@@ -555,7 +565,31 @@ export default async function handler(request, response) {
     const body = ['POST', 'PUT', 'DELETE'].includes(request.method) ? await parseBody(request) : {};
     const collection = params.get('collection') || (request.method === 'POST' ? body.collection : null);
     const id = params.get('id');
-    if (collection !== null && !validCollection(collection)) return send(response, 400, { error: 'Coleção inválida.' });
+    if (collection !== null && collection !== undefined && !validCollection(collection)) {
+      return send(response, 400, { error: 'Coleção inválida.' });
+    }
+
+    if (request.method === 'POST' && route === 'cofre-withdraw') {
+      const { data } = body;
+      const recordId = randomUUID();
+      if (validateRecordData('lancamentos', recordId, data)
+        || data.cofre !== 'withdrawal' || data.type !== 'in') {
+        return send(response, 400, { error: 'Retirada do COFRE inválida.' });
+      }
+      try {
+        await supabaseRequest('/rpc/withdraw_cofre', {
+          method: 'POST',
+          headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({ p_record_id: recordId, p_data: data })
+        });
+      } catch (error) {
+        if (error.supabaseCode === 'P0001') {
+          return send(response, 400, { error: 'O saldo do COFRE é insuficiente para essa retirada.' });
+        }
+        throw error;
+      }
+      return send(response, 201, { id: recordId });
+    }
 
     if (request.method === 'GET' && route === 'records') {
       const query = new URLSearchParams({ select: 'collection,id,data' });
@@ -568,6 +602,9 @@ export default async function handler(request, response) {
       if (!validCollection(collection)) return send(response, 400, { error: 'Coleção inválida.' });
       const { data } = body;
       const newId = randomUUID();
+      if (collection === 'lancamentos' && data?.cofre === 'withdrawal') {
+        return send(response, 400, { error: 'Use a operação de retirada do COFRE para validar o saldo.' });
+      }
       if (validateRecordData(collection, newId, data)) return send(response, 400, { error: 'Registro inválido.' });
       await supabaseRequest('', {
         method: 'POST',
@@ -580,6 +617,18 @@ export default async function handler(request, response) {
     if (request.method === 'PUT' && route === 'records') {
       if (!validCollection(collection)) return send(response, 400, { error: 'Coleção inválida.' });
       const { data } = body;
+      if (collection === 'lancamentos' && data?.cofre === 'withdrawal') {
+        return send(response, 400, { error: 'Retiradas do COFRE não podem ser editadas.' });
+      }
+      if (collection === 'lancamentos' && data?.cofre === 'deposit') {
+        return send(response, 400, { error: 'Depósitos do COFRE não podem ser editados.' });
+      }
+      if (collection === 'lancamentos' && validRecordId(id)) {
+        const existing = await getMovementData(id);
+        if (existing?.cofre) {
+          return send(response, 400, { error: 'Movimentações do COFRE não podem ser editadas; registre uma transferência inversa para corrigir o saldo.' });
+        }
+      }
       if (validateRecordData(collection, id, data)) {
         return send(response, 400, { error: 'Registro inválido.' });
       }
@@ -600,6 +649,12 @@ export default async function handler(request, response) {
       const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
       if (!reason || reason.length > 1000 || reason.includes('\0')) {
         return send(response, 400, { error: 'Informe uma justificativa de até 1.000 caracteres para excluir o registro.' });
+      }
+      if (collection === 'lancamentos') {
+        const existing = await getMovementData(id);
+        if (existing?.cofre) {
+          return send(response, 400, { error: 'Movimentações do COFRE não podem ser excluídas; registre uma transferência inversa para corrigir o saldo.' });
+        }
       }
       await supabaseRequest('/rpc/delete_record', {
         method: 'POST',

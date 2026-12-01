@@ -565,6 +565,100 @@ test('paying a bill uses one transactional RPC instead of separate writes', asyn
   }
 });
 
+test('COFRE withdrawals are checked and recorded by one transactional RPC', async () => {
+  const cookie = await loginCookie();
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), options });
+    return new Response(null, { status: 204 });
+  };
+  try {
+    const response = await request('POST', '/api/cofre-withdraw', {
+      data: {
+        type: 'in', value: 35, desc: 'Retirada', date: '2026-11-12',
+        cat: '', who: 'Gabriel', cofre: 'withdrawal'
+      }
+    }, cookie);
+    assert.equal(response.statusCode, 201);
+    assert.match(calls[0].url, /\/rest\/v1\/rpc\/withdraw_cofre$/);
+    const payload = JSON.parse(calls[0].options.body);
+    assert.match(payload.p_record_id, /^[\da-f-]{36}$/i);
+    assert.deepEqual(payload.p_data, {
+      type: 'in', value: 35, desc: 'Retirada', date: '2026-11-12',
+      cat: '', who: 'Gabriel', cofre: 'withdrawal'
+    });
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('COFRE withdrawals report insufficient funds and cannot bypass the atomic route', async () => {
+  const cookie = await loginCookie();
+  const previousFetch = globalThis.fetch;
+  const previousError = console.error;
+  let calls = 0;
+  console.error = () => {};
+  globalThis.fetch = async () => {
+    calls += 1;
+    return new Response(JSON.stringify({ code: 'P0001' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json' }
+    });
+  };
+  try {
+    const data = {
+      type: 'in', value: 35, desc: 'Retirada', date: '2026-11-12',
+      cat: '', who: 'Gabriel', cofre: 'withdrawal'
+    };
+    const insufficient = await request('POST', '/api/cofre-withdraw', { data }, cookie);
+    assert.equal(insufficient.statusCode, 400);
+    assert.match(insufficient.json().error, /saldo do COFRE é insuficiente/i);
+    assert.equal(calls, 1);
+
+    const bypass = await request('POST', '/api/records', {
+      collection: 'lancamentos',
+      data
+    }, cookie);
+    assert.equal(bypass.statusCode, 400);
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = previousFetch;
+    console.error = previousError;
+  }
+});
+
+test('COFRE movements cannot be edited or deleted through the generic record routes', async () => {
+  const cookie = await loginCookie();
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async url => {
+    calls.push(String(url));
+    return new Response(JSON.stringify([{ data: { type: 'out', value: 100, cofre: 'deposit' } }]), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' }
+    });
+  };
+  try {
+    const id = 'movement-1';
+    const edited = await request('PUT', `/api/records?collection=lancamentos&id=${id}`, {
+      data: { type: 'out', value: 90, date: '2026-11-12' }
+    }, cookie);
+    assert.equal(edited.statusCode, 400);
+    assert.match(edited.json().error, /não podem ser editad/i);
+
+    const deleted = await request('DELETE', `/api/records?collection=lancamentos&id=${id}`, {
+      reason: 'Corrigir lançamento'
+    }, cookie);
+    assert.equal(deleted.statusCode, 400);
+    assert.match(deleted.json().error, /não podem ser excluídas/i);
+    assert.equal(calls.length, 2);
+    assert.ok(calls.every(url => /\/rest\/v1\/records\?/.test(url)));
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test('a failed transactional RPC returns an error and is never retried record by record', async () => {
   const cookie = await loginCookie();
   const previousFetch = globalThis.fetch;
