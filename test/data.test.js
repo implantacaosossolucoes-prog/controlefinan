@@ -39,18 +39,18 @@ test('monthly indicators, accumulated balance and trend reconcile with movements
 test('COFRE transfers change available and saved balances without counting as income or expense', () => {
   const items = [
     { type: 'in', value: 500, date: '2026-03-01' },
-    { type: 'out', value: 100, date: '2026-03-02', cat: 'COFRE', cofre: 'deposit' },
+    { type: 'out', value: 100, date: '2026-03-02', cofre: 'deposit' },
     { type: 'out', value: 50, date: '2026-03-03', cat: 'Alimentação' },
     { type: 'in', value: 25, date: '2026-03-04', cat: 'COFRE', cofre: 'withdrawal' }
   ];
 
   const result = calculateFinance(200, items, '2026-03', new Date(2026, 2, 1));
   assert.equal(result.income, 500);
-  assert.equal(result.expenses, 50);
-  assert.equal(result.periodBalance, 450);
+  assert.equal(result.expenses, 150);
+  assert.equal(result.periodBalance, 350);
   assert.equal(result.accumulated, 575);
   assert.equal(result.cofreBalance, 75);
-  assert.deepEqual(result.categories, { Alimentação: 50 });
+  assert.deepEqual(result.categories, { COFRE: 100, Alimentação: 50 });
 });
 
 test('CSV escaping quotes cells and prevents formula execution in text', () => {

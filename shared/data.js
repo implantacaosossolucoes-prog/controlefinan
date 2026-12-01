@@ -179,11 +179,11 @@ export function calculateFinance(initial, items, selectedMonth = '', now = new D
     || (typeof item.date === 'string' && item.date.startsWith(selectedMonth)));
   for (const item of periodItems) {
     if (!Number.isFinite(item.value)) continue;
-    if (item.cofre === 'deposit' || item.cofre === 'withdrawal') continue;
+    if (item.cofre === 'withdrawal') continue;
     if (item.type === 'in') income += item.value;
     else if (item.type === 'out') {
       expenses += item.value;
-      const category = item.cat || 'Outros';
+      const category = item.cat || (item.cofre === 'deposit' ? 'COFRE' : 'Outros');
       categories[category] = (categories[category] || 0) + item.value;
     }
   }
