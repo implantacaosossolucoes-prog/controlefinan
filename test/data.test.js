@@ -65,6 +65,23 @@ test('manual COFRE opening balance is combined with later deposits and withdrawa
   assert.equal(validateRecordData('config', 'cofre', { value: 250 }), null);
 });
 
+test('manual COFRE entries adjust only the saved balance and accept a zero target', () => {
+  const items = [
+    { type: 'in', value: 60, date: '2026-03-01' },
+    { type: 'out', value: 20, date: '2026-03-02', cofre: 'deposit' },
+    { type: 'in', value: 40, date: '2026-03-03', cofre: 'manual', cofreDelta: -10 }
+  ];
+  const result = calculateFinance(10, items, '2026-03', new Date(2026, 2, 1), 5);
+  assert.equal(result.income, 60);
+  assert.equal(result.expenses, 20);
+  assert.equal(result.accumulated, 50);
+  assert.equal(result.cofreBalance, 15);
+  assert.equal(result.trend[5].balance, 40);
+  assert.equal(validateRecordData('lancamentos', 'manual-1', {
+    type: 'in', value: 0, date: '2026-03-03', cofre: 'manual', cofreDelta: 0
+  }), null);
+});
+
 test('CSV escaping quotes cells and prevents formula execution in text', () => {
   const csv = buildCsv(['descricao', 'valor'], [
     { descricao: '=HYPERLINK("https://bad")', valor: 12.5 },

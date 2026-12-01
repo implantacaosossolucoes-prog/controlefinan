@@ -5,10 +5,12 @@ Aplicativo financeiro com dados compartilhados entre dispositivos usando Supabas
 ## Configuração do Supabase
 
 1. Crie um projeto no Supabase.
-2. No **SQL Editor**, execute [`supabase/schema.sql`](./supabase/schema.sql) para criar as tabelas compartilhadas e de auditoria, o bucket privado de fotos, bloquear o acesso direto de usuários anônimos/autenticados e instalar as funções transacionais de restauração, pagamento, exclusão e registro de atividades. O script também configura o trigger de atualização de `updated_at`. Reexecutá-lo não apaga os registros nem os históricos.
+2. No **SQL Editor**, execute [`supabase/schema.sql`](./supabase/schema.sql) para criar as tabelas compartilhadas e de auditoria, o bucket privado de fotos, bloquear o acesso direto de usuários anônimos/autenticados e instalar as funções transacionais de restauração, pagamento, exclusão, lançamentos do COFRE e registro de atividades. O script também configura o trigger de atualização de `updated_at`. Reexecutá-lo não apaga os registros nem os históricos.
 3. Em **Project Settings → API**, copie a URL do projeto e a chave `service_role`. Essa chave é secreta: configure-a somente no Vercel e nunca a coloque no HTML, em variáveis `VITE_*` ou no Git.
 
 Ao atualizar uma instalação existente para incluir o módulo de lavouras, o histórico de localização, as retiradas ou o saldo manual do COFRE, execute novamente o `supabase/schema.sql` atualizado no SQL Editor para criar as estruturas e funções necessárias. A execução não apaga os registros nem os históricos.
+
+Na aba **COFRE**, **Lançar saldo manual** cria um movimento que define o total guardado sem alterar receitas ou despesas. Esses movimentos também aparecem em **Lançamentos**; podem ser editados pelo botão de edição e excluídos com justificativa, que fica registrada no histórico de exclusões junto aos dados anteriores.
 
 ## Configuração do Vercel
 

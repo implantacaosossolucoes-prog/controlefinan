@@ -593,7 +593,32 @@ test('COFRE withdrawals are checked and recorded by one transactional RPC', asyn
   }
 });
 
-test('manual COFRE balance is set through a validated atomic RPC', async () => {
+test('COFRE deposits use the same balance lock as manual adjustments', async () => {
+  const cookie = await loginCookie();
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), options });
+    return new Response(null, { status: 204 });
+  };
+  try {
+    const response = await request('POST', '/api/records?collection=lancamentos', {
+      data: {
+        type: 'out', value: 40, desc: 'Depósito', cat: 'COFRE',
+        date: '2026-11-12', who: 'Gabriel', cofre: 'deposit'
+      }
+    }, cookie);
+    assert.equal(response.statusCode, 201);
+    assert.match(calls[0].url, /\/rest\/v1\/rpc\/deposit_cofre$/);
+    const payload = JSON.parse(calls[0].options.body);
+    assert.match(payload.p_record_id, /^[\da-f-]{36}$/i);
+    assert.equal(payload.p_data.cofre, 'deposit');
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('manual COFRE balance creates an audited movement through a validated atomic RPC', async () => {
   const cookie = await loginCookie();
   const previousFetch = globalThis.fetch;
   const calls = [];
@@ -607,10 +632,54 @@ test('manual COFRE balance is set through a validated atomic RPC', async () => {
     assert.equal(calls.length, 0);
 
     const response = await request('POST', '/api/cofre-set-balance', { balance: 425.5 }, cookie);
-    assert.equal(response.statusCode, 200);
-    assert.deepEqual(response.json(), { balance: 425.5 });
+    assert.equal(response.statusCode, 201);
+    assert.equal(response.json().balance, 425.5);
     assert.match(calls[0].url, /\/rest\/v1\/rpc\/set_cofre_balance$/);
-    assert.deepEqual(JSON.parse(calls[0].options.body), { p_balance: 425.5 });
+    const payload = JSON.parse(calls[0].options.body);
+    assert.equal(payload.p_balance, 425.5);
+    assert.equal(payload.p_username, 'gabriel');
+    assert.match(payload.p_record_id, /^[\da-f-]{36}$/i);
+    assert.match(payload.p_date, /^\d{4}-\d{2}-\d{2}$/);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('manual COFRE movements can be edited atomically and deleted with an audit reason', async () => {
+  const cookie = await loginCookie();
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  const existing = {
+    type: 'in', value: 100, desc: 'Saldo manual do COFRE', cat: 'COFRE',
+    date: '2026-11-12', who: 'Gabriel', cofre: 'manual', cofreDelta: 60, ts: 1
+  };
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), options });
+    if (!options?.method || options.method === 'GET') {
+      return new Response(JSON.stringify([{ data: existing }]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    return new Response(null, { status: 204 });
+  };
+  try {
+    const edited = await request('PUT', '/api/records?collection=lancamentos&id=manual-1', {
+      data: { ...existing, value: 150 }
+    }, cookie);
+    assert.equal(edited.statusCode, 200);
+    assert.match(calls[1].url, /\/rest\/v1\/rpc\/edit_cofre_balance$/);
+    const editPayload = JSON.parse(calls[1].options.body);
+    assert.equal(editPayload.p_record_id, 'manual-1');
+    assert.equal(editPayload.p_data.value, 150);
+    assert.equal(editPayload.p_data.cofre, 'manual');
+
+    const deleted = await request('DELETE', '/api/records?collection=lancamentos&id=manual-1', {
+      reason: 'Saldo informado incorretamente'
+    }, cookie);
+    assert.equal(deleted.statusCode, 200);
+    assert.match(calls[3].url, /\/rest\/v1\/rpc\/delete_record$/);
+    assert.equal(JSON.parse(calls[3].options.body).p_reason, 'Saldo informado incorretamente');
   } finally {
     globalThis.fetch = previousFetch;
   }

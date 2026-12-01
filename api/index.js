@@ -596,12 +596,18 @@ export default async function handler(request, response) {
       if (!Number.isFinite(body.balance) || body.balance < 0 || body.balance > 1_000_000_000_000) {
         return send(response, 400, { error: 'Informe um saldo manual válido para o COFRE.' });
       }
+      const recordId = randomUUID();
       await supabaseRequest('/rpc/set_cofre_balance', {
         method: 'POST',
         headers: { Prefer: 'return=minimal' },
-        body: JSON.stringify({ p_balance: body.balance })
+        body: JSON.stringify({
+          p_record_id: recordId,
+          p_balance: body.balance,
+          p_username: session.username,
+          p_date: new Date().toISOString().slice(0, 10)
+        })
       });
-      return send(response, 200, { balance: body.balance });
+      return send(response, 201, { id: recordId, balance: body.balance });
     }
 
     if (request.method === 'GET' && route === 'records') {
@@ -618,6 +624,19 @@ export default async function handler(request, response) {
       if (collection === 'lancamentos' && data?.cofre === 'withdrawal') {
         return send(response, 400, { error: 'Use a operação de retirada do COFRE para validar o saldo.' });
       }
+      if (collection === 'lancamentos' && data?.cofre === 'deposit') {
+        const recordId = randomUUID();
+        if (validateRecordData(collection, recordId, data)) return send(response, 400, { error: 'Depósito no COFRE inválido.' });
+        await supabaseRequest('/rpc/deposit_cofre', {
+          method: 'POST',
+          headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({ p_record_id: recordId, p_data: data })
+        });
+        return send(response, 201, { id: recordId });
+      }
+      if (collection === 'lancamentos' && data?.cofre === 'manual') {
+        return send(response, 400, { error: 'Use a operação de saldo manual do COFRE para criar esse lançamento.' });
+      }
       if (validateRecordData(collection, newId, data)) return send(response, 400, { error: 'Registro inválido.' });
       await supabaseRequest('', {
         method: 'POST',
@@ -629,6 +648,9 @@ export default async function handler(request, response) {
 
     if (request.method === 'PUT' && route === 'records') {
       if (!validCollection(collection)) return send(response, 400, { error: 'Coleção inválida.' });
+      if (collection === 'config' && id === 'cofre') {
+        return send(response, 400, { error: 'Atualize o saldo guardado pela operação de saldo manual do COFRE.' });
+      }
       const { data } = body;
       if (collection === 'lancamentos' && data?.cofre === 'withdrawal') {
         return send(response, 400, { error: 'Retiradas do COFRE não podem ser editadas.' });
@@ -638,6 +660,20 @@ export default async function handler(request, response) {
       }
       if (collection === 'lancamentos' && validRecordId(id)) {
         const existing = await getMovementData(id);
+        if (existing?.cofre === 'manual') {
+          if (data?.cofre !== 'manual' || validateRecordData(collection, id, data)) {
+            return send(response, 400, { error: 'Lançamento manual do COFRE inválido.' });
+          }
+          await supabaseRequest('/rpc/edit_cofre_balance', {
+            method: 'POST',
+            headers: { Prefer: 'return=minimal' },
+            body: JSON.stringify({ p_record_id: id, p_data: data })
+          });
+          return send(response, 200, { id });
+        }
+        if (data?.cofre === 'manual') {
+          return send(response, 400, { error: 'Use um lançamento manual existente para editar o saldo do COFRE.' });
+        }
         if (existing?.cofre) {
           return send(response, 400, { error: 'Movimentações do COFRE não podem ser editadas; registre uma transferência inversa para corrigir o saldo.' });
         }
@@ -656,6 +692,9 @@ export default async function handler(request, response) {
 
     if (request.method === 'DELETE' && route === 'records') {
       if (!validCollection(collection)) return send(response, 400, { error: 'Coleção inválida.' });
+      if (collection === 'config' && id === 'cofre') {
+        return send(response, 400, { error: 'O saldo-base do COFRE não pode ser excluído diretamente.' });
+      }
       if (!validRecordId(id)) {
         return send(response, 400, { error: 'Registro inválido.' });
       }
@@ -665,7 +704,7 @@ export default async function handler(request, response) {
       }
       if (collection === 'lancamentos') {
         const existing = await getMovementData(id);
-        if (existing?.cofre) {
+        if (existing?.cofre && existing.cofre !== 'manual') {
           return send(response, 400, { error: 'Movimentações do COFRE não podem ser excluídas; registre uma transferência inversa para corrigir o saldo.' });
         }
       }

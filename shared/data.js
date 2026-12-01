@@ -45,14 +45,20 @@ export function validateRecordData(collection, id, data, today = new Date()) {
     return ['saldo', 'cofre'].includes(id) && validAmount(data.value) ? null : 'invalid-config';
   }
   if (collection === 'lancamentos') {
-    if (!['in', 'out'].includes(data.type) || !validAmount(data.value, true)
+    const manualCofre = data.cofre === 'manual';
+    if (!['in', 'out'].includes(data.type)
+      || (manualCofre
+        ? data.type !== 'in' || !validAmount(data.value) || !validAmount(data.cofreDelta)
+        : !validAmount(data.value, true))
       || !validDate(data.date) || !validText(data.desc) || !validText(data.cat) || !validText(data.who)
       || (data.cropSeasonId !== undefined && !validRecordId(data.cropSeasonId))
       || (data.cropPlotId !== undefined && !validRecordId(data.cropPlotId))
       || ((data.cropSeasonId !== undefined || data.cropPlotId !== undefined) && data.type !== 'out')
-      || (data.cofre !== undefined && (!['deposit', 'withdrawal'].includes(data.cofre)
+      || (data.cofre !== undefined && data.cofre !== 'manual' && (!['deposit', 'withdrawal'].includes(data.cofre)
         || data.type !== (data.cofre === 'deposit' ? 'out' : 'in')
-        || data.cropSeasonId !== undefined || data.cropPlotId !== undefined))) {
+        || data.cropSeasonId !== undefined || data.cropPlotId !== undefined))
+      || (manualCofre && (data.cropSeasonId !== undefined || data.cropPlotId !== undefined))
+      || (!manualCofre && data.cofreDelta !== undefined)) {
       return 'invalid-movement';
     }
   } else if (collection === 'contas') {
@@ -179,7 +185,7 @@ export function calculateFinance(initial, items, selectedMonth = '', now = new D
     || (typeof item.date === 'string' && item.date.startsWith(selectedMonth)));
   for (const item of periodItems) {
     if (!Number.isFinite(item.value)) continue;
-    if (item.cofre === 'withdrawal') continue;
+    if (item.cofre === 'withdrawal' || item.cofre === 'manual') continue;
     if (item.type === 'in') income += item.value;
     else if (item.type === 'out') {
       expenses += item.value;
@@ -187,12 +193,17 @@ export function calculateFinance(initial, items, selectedMonth = '', now = new D
       categories[category] = (categories[category] || 0) + item.value;
     }
   }
-  const accumulated = initial + items.reduce((total, item) => {
-    if (!Number.isFinite(item.value)) return total;
+  let accumulated = initial;
+  for (const item of items) {
+    if (!Number.isFinite(item.value)) continue;
+    if (item.cofre === 'manual') {
+      if (Number.isFinite(item.cofreDelta)) cofreBalance += item.cofreDelta;
+      continue;
+    }
     if (item.cofre === 'deposit') cofreBalance += item.value;
     else if (item.cofre === 'withdrawal') cofreBalance -= item.value;
-    return total + (item.type === 'in' ? item.value : item.type === 'out' ? -item.value : 0);
-  }, 0);
+    accumulated += item.type === 'in' ? item.value : item.type === 'out' ? -item.value : 0;
+  }
   const [year, month] = /^\d{4}-\d{2}$/.test(selectedMonth)
     ? selectedMonth.split('-').map(Number)
     : [now.getFullYear(), now.getMonth() + 1];
@@ -203,6 +214,7 @@ export function calculateFinance(initial, items, selectedMonth = '', now = new D
   const trendByMonth = new Map(trend.map(entry => [entry.key, entry]));
   for (const item of items) {
     if (!validDate(item.date) || !Number.isFinite(item.value) || !['in', 'out'].includes(item.type)) continue;
+    if (item.cofre === 'manual') continue;
     const entry = trendByMonth.get(item.date.slice(0, 7));
     if (entry) entry.balance += item.type === 'in' ? item.value : -item.value;
   }

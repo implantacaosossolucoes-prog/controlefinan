@@ -134,6 +134,10 @@ begin
     raise exception 'Invalid deletion data';
   end if;
 
+  if p_collection = 'lancamentos' then
+    perform pg_advisory_xact_lock(hashtext('controlefinan.cofre')::bigint);
+  end if;
+
   select data into deleted_data
   from public.records
   where collection = p_collection and id = p_record_id
@@ -176,6 +180,16 @@ begin
     having count(*) > 1
   ) then
     raise exception 'Duplicate record identifier';
+  end if;
+
+  if exists (
+    select 1
+    from jsonb_array_elements(p_records) as entry(value)
+    where (entry.value ->> 'collection' = 'config' and entry.value ->> 'id' = 'cofre')
+      or (entry.value ->> 'collection' = 'lancamentos'
+        and entry.value -> 'data' ->> 'cofre' in ('deposit', 'withdrawal', 'manual'))
+  ) then
+    perform pg_advisory_xact_lock(hashtext('controlefinan.cofre')::bigint);
   end if;
 
   for item in select value from jsonb_array_elements(p_records) as entry(value) loop
@@ -270,6 +284,94 @@ $$;
 revoke all on function public.pay_bill(text, text, text, date, text) from public, anon, authenticated;
 grant execute on function public.pay_bill(text, text, text, date, text) to service_role;
 
+drop function if exists public.set_cofre_balance(numeric);
+
+do $$
+declare
+  opening_balance numeric;
+  transaction_balance numeric;
+  current_balance numeric;
+begin
+  perform pg_advisory_xact_lock(hashtext('controlefinan.cofre')::bigint);
+
+  select coalesce((data ->> 'value')::numeric, 0)
+  into opening_balance
+  from public.records
+  where collection = 'config' and id = 'cofre';
+
+  if coalesce(opening_balance, 0) <> 0
+    and not exists (
+      select 1 from public.records
+      where collection = 'lancamentos' and id = 'cofre-manual-initial'
+    ) then
+    select coalesce(sum(
+      case
+        when data ->> 'cofre' = 'deposit'
+          and data ->> 'type' = 'out'
+          and jsonb_typeof(data -> 'value') = 'number'
+          then (data ->> 'value')::numeric
+        when data ->> 'cofre' = 'withdrawal'
+          and data ->> 'type' = 'in'
+          and jsonb_typeof(data -> 'value') = 'number'
+          then -(data ->> 'value')::numeric
+        else 0
+      end
+    ), 0)
+    into transaction_balance
+    from public.records
+    where collection = 'lancamentos'
+      and data ->> 'cofre' in ('deposit', 'withdrawal');
+
+    current_balance := opening_balance + transaction_balance;
+    insert into public.records (collection, id, data)
+    values (
+      'lancamentos',
+      'cofre-manual-initial',
+      jsonb_build_object(
+        'type', 'in',
+        'value', greatest(current_balance, 0),
+        'desc', 'Saldo manual inicial do COFRE',
+        'cat', 'COFRE',
+        'date', current_date::text,
+        'who', '',
+        'cofre', 'manual',
+        'cofreDelta', opening_balance,
+        'ts', (extract(epoch from clock_timestamp()) * 1000)::bigint
+      )
+    );
+
+    update public.records
+    set data = jsonb_build_object('value', 0)
+    where collection = 'config' and id = 'cofre';
+  end if;
+end;
+$$;
+
+create or replace function public.deposit_cofre(p_record_id text, p_data jsonb)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if p_record_id is null or p_record_id !~ '^[A-Za-z0-9_-]{1,128}$'
+    or jsonb_typeof(p_data) is distinct from 'object'
+    or p_data ->> 'type' is distinct from 'out'
+    or p_data ->> 'cofre' is distinct from 'deposit'
+    or jsonb_typeof(p_data -> 'value') is distinct from 'number' then
+    raise exception 'Invalid cofre deposit';
+  end if;
+  if (p_data ->> 'value')::numeric <= 0 or (p_data ->> 'value')::numeric > 1000000000000 then
+    raise exception 'Invalid cofre deposit';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtext('controlefinan.cofre')::bigint);
+  insert into public.records (collection, id, data)
+  values ('lancamentos', p_record_id, p_data);
+end;
+$$;
+revoke all on function public.deposit_cofre(text, jsonb) from public, anon, authenticated;
+grant execute on function public.deposit_cofre(text, jsonb) to service_role;
+
 create or replace function public.withdraw_cofre(p_record_id text, p_data jsonb)
 returns void
 language plpgsql
@@ -308,13 +410,16 @@ begin
         and data ->> 'type' = 'in'
         and jsonb_typeof(data -> 'value') = 'number'
         then -(data ->> 'value')::numeric
+      when data ->> 'cofre' = 'manual'
+        and jsonb_typeof(data -> 'cofreDelta') = 'number'
+        then (data ->> 'cofreDelta')::numeric
       else 0
     end
   ), 0)
   into cofre_balance
   from public.records
   where collection = 'lancamentos'
-    and data ->> 'cofre' in ('deposit', 'withdrawal');
+    and data ->> 'cofre' in ('deposit', 'withdrawal', 'manual');
 
   if withdrawal_value > cofre_balance then
     raise exception 'Insufficient cofre balance' using errcode = 'P0001';
@@ -327,16 +432,25 @@ $$;
 revoke all on function public.withdraw_cofre(text, jsonb) from public, anon, authenticated;
 grant execute on function public.withdraw_cofre(text, jsonb) to service_role;
 
-create or replace function public.set_cofre_balance(p_balance numeric)
+create or replace function public.set_cofre_balance(
+  p_record_id text,
+  p_balance numeric,
+  p_username text,
+  p_date date
+)
 returns void
 language plpgsql
 set search_path = ''
 as $$
 declare
   transaction_balance numeric;
-  opening_balance numeric;
+  current_balance numeric;
+  adjustment numeric;
 begin
-  if p_balance is null or p_balance < 0 or p_balance > 1000000000000 then
+  if p_record_id is null or p_record_id !~ '^[A-Za-z0-9_-]{1,128}$'
+    or p_balance is null or p_balance < 0 or p_balance > 1000000000000
+    or p_username is null or p_username not in ('gabriel', 'alipio')
+    or p_date is null then
     raise exception 'Invalid cofre balance';
   end if;
 
@@ -352,23 +466,119 @@ begin
         and data ->> 'type' = 'in'
         and jsonb_typeof(data -> 'value') = 'number'
         then -(data ->> 'value')::numeric
+      when data ->> 'cofre' = 'manual'
+        and jsonb_typeof(data -> 'cofreDelta') = 'number'
+        then (data ->> 'cofreDelta')::numeric
       else 0
     end
   ), 0)
   into transaction_balance
   from public.records
   where collection = 'lancamentos'
-    and data ->> 'cofre' in ('deposit', 'withdrawal');
+    and data ->> 'cofre' in ('deposit', 'withdrawal', 'manual');
 
-  opening_balance := p_balance - transaction_balance;
+  select coalesce((data ->> 'value')::numeric, 0)
+  into current_balance
+  from public.records
+  where collection = 'config' and id = 'cofre';
+  current_balance := coalesce(current_balance, 0) + transaction_balance;
+  adjustment := p_balance - current_balance;
+  if abs(adjustment) > 1000000000000 then
+    raise exception 'Invalid cofre adjustment';
+  end if;
+
   insert into public.records (collection, id, data)
-  values ('config', 'cofre', jsonb_build_object('value', opening_balance))
-  on conflict (collection, id) do update
-  set data = excluded.data;
+  values (
+    'lancamentos',
+    p_record_id,
+    jsonb_build_object(
+      'type', 'in',
+      'value', p_balance,
+      'desc', 'Saldo manual do COFRE',
+      'cat', 'COFRE',
+      'date', p_date::text,
+      'who', case p_username when 'alipio' then 'Alipio' else 'Gabriel' end,
+      'cofre', 'manual',
+      'cofreDelta', adjustment,
+      'ts', (extract(epoch from clock_timestamp()) * 1000)::bigint
+    )
+  );
 end;
 $$;
-revoke all on function public.set_cofre_balance(numeric) from public, anon, authenticated;
-grant execute on function public.set_cofre_balance(numeric) to service_role;
+revoke all on function public.set_cofre_balance(text, numeric, text, date) from public, anon, authenticated;
+grant execute on function public.set_cofre_balance(text, numeric, text, date) to service_role;
+
+create or replace function public.edit_cofre_balance(p_record_id text, p_data jsonb)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  existing_data jsonb;
+  transaction_balance numeric;
+  current_balance numeric;
+  adjustment numeric;
+begin
+  if p_record_id is null or p_record_id !~ '^[A-Za-z0-9_-]{1,128}$'
+    or jsonb_typeof(p_data) is distinct from 'object'
+    or p_data ->> 'type' is distinct from 'in'
+    or p_data ->> 'cofre' is distinct from 'manual'
+    or jsonb_typeof(p_data -> 'value') is distinct from 'number' then
+    raise exception 'Invalid manual cofre movement';
+  end if;
+
+  if (p_data ->> 'value')::numeric < 0 or (p_data ->> 'value')::numeric > 1000000000000 then
+    raise exception 'Invalid manual cofre movement';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtext('controlefinan.cofre')::bigint);
+
+  select data into existing_data
+  from public.records
+  where collection = 'lancamentos' and id = p_record_id
+  for update;
+  if not found or existing_data ->> 'cofre' is distinct from 'manual' then
+    raise exception 'Manual cofre movement not found';
+  end if;
+
+  select coalesce(sum(
+    case
+      when data ->> 'cofre' = 'deposit'
+        and data ->> 'type' = 'out'
+        and jsonb_typeof(data -> 'value') = 'number'
+        then (data ->> 'value')::numeric
+      when data ->> 'cofre' = 'withdrawal'
+        and data ->> 'type' = 'in'
+        and jsonb_typeof(data -> 'value') = 'number'
+        then -(data ->> 'value')::numeric
+      when data ->> 'cofre' = 'manual'
+        and jsonb_typeof(data -> 'cofreDelta') = 'number'
+        then (data ->> 'cofreDelta')::numeric
+      else 0
+    end
+  ), 0)
+  into transaction_balance
+  from public.records
+  where collection = 'lancamentos'
+    and id <> p_record_id
+    and data ->> 'cofre' in ('deposit', 'withdrawal', 'manual');
+
+  select coalesce((data ->> 'value')::numeric, 0)
+  into current_balance
+  from public.records
+  where collection = 'config' and id = 'cofre';
+  adjustment := (p_data ->> 'value')::numeric - coalesce(current_balance, 0) - transaction_balance;
+  if abs(adjustment) > 1000000000000 then
+    raise exception 'Invalid cofre adjustment';
+  end if;
+
+  update public.records
+  set data = p_data || jsonb_build_object('cofreDelta', adjustment)
+  where collection = 'lancamentos' and id = p_record_id;
+end;
+$$;
+revoke all on function public.edit_cofre_balance(text, jsonb) from public, anon, authenticated;
+grant execute on function public.edit_cofre_balance(text, jsonb) to service_role;
 
 create or replace function public.set_records_updated_at()
 returns trigger

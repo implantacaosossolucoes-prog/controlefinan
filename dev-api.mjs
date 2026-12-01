@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { validateRecordData } from './shared/data.js';
 import { getWeatherForecast } from './shared/weather.js';
 
 const collections = new Set(['config', 'lancamentos', 'contas', 'vacas', 'bezerros', 'lavouras']);
@@ -235,16 +236,34 @@ export default async function devApiHandler(request, response) {
       if (!Number.isFinite(body.balance) || body.balance < 0 || body.balance > 1_000_000_000_000) {
         return send(response, 400, { error: 'Informe um saldo manual válido para o COFRE.' });
       }
-      let transactionBalance = 0;
+      let currentBalance = records.get('config').get('cofre')?.value || 0;
       for (const movement of records.get('lancamentos').values()) {
         if (movement.cofre === 'deposit' && movement.type === 'out' && typeof movement.value === 'number') {
-          transactionBalance += movement.value;
+          currentBalance += movement.value;
         } else if (movement.cofre === 'withdrawal' && movement.type === 'in' && typeof movement.value === 'number') {
-          transactionBalance -= movement.value;
+          currentBalance -= movement.value;
+        } else if (movement.cofre === 'manual' && typeof movement.cofreDelta === 'number') {
+          currentBalance += movement.cofreDelta;
         }
       }
-      records.get('config').set('cofre', { value: body.balance - transactionBalance });
-      return send(response, 200, { balance: body.balance });
+      const username = sessionFor(request);
+      const movement = {
+        type: 'in',
+        value: body.balance,
+        desc: 'Saldo manual do COFRE',
+        cat: 'COFRE',
+        date: new Date().toISOString().slice(0, 10),
+        who: username === 'alipio' ? 'Alipio' : 'Gabriel',
+        cofre: 'manual',
+        cofreDelta: body.balance - currentBalance,
+        ts: Date.now()
+      };
+      const id = randomUUID();
+      if (validateRecordData('lancamentos', id, movement)) {
+        return send(response, 400, { error: 'Não foi possível registrar esse ajuste de saldo do COFRE.' });
+      }
+      records.get('lancamentos').set(id, movement);
+      return send(response, 201, { id, balance: body.balance });
     }
 
     if (route === 'calf-photos') {
@@ -318,6 +337,9 @@ export default async function devApiHandler(request, response) {
       if (!collections.has(body.collection) || !body.data || typeof body.data !== 'object' || Array.isArray(body.data)) {
         return send(response, 400, { error: 'Registro inválido.' });
       }
+      if (body.collection === 'lancamentos' && body.data.cofre === 'manual') {
+        return send(response, 400, { error: 'Use a operação de saldo manual do COFRE para criar esse lançamento.' });
+      }
       const newId = randomUUID();
       records.get(body.collection).set(newId, body.data);
       return send(response, 201, { id: newId });
@@ -329,12 +351,42 @@ export default async function devApiHandler(request, response) {
         || !body.data || typeof body.data !== 'object' || Array.isArray(body.data)) {
         return send(response, 400, { error: 'Registro inválido.' });
       }
-      records.get(collection).set(id, body.data);
+      if (collection === 'config' && id === 'cofre') {
+        return send(response, 400, { error: 'Atualize o saldo guardado pela operação de saldo manual do COFRE.' });
+      }
+      let data = body.data;
+      if (collection === 'lancamentos') {
+        const existing = records.get(collection).get(id);
+        if (existing?.cofre === 'manual' || data.cofre === 'manual') {
+          if (existing?.cofre !== 'manual' || data.cofre !== 'manual'
+            || validateRecordData(collection, id, data)) {
+            return send(response, 400, { error: 'Lançamento manual do COFRE inválido.' });
+          }
+          let currentBalance = records.get('config').get('cofre')?.value || 0;
+          for (const [movementId, movement] of records.get('lancamentos')) {
+            if (movementId === id) continue;
+            if (movement.cofre === 'deposit' && movement.type === 'out' && typeof movement.value === 'number') currentBalance += movement.value;
+            else if (movement.cofre === 'withdrawal' && movement.type === 'in' && typeof movement.value === 'number') currentBalance -= movement.value;
+            else if (movement.cofre === 'manual' && typeof movement.cofreDelta === 'number') currentBalance += movement.cofreDelta;
+          }
+          const cofreDelta = data.value - currentBalance;
+          if (!Number.isFinite(cofreDelta) || Math.abs(cofreDelta) > 1_000_000_000_000) {
+            return send(response, 400, { error: 'O ajuste do COFRE excede o limite permitido.' });
+          }
+          data = { ...data, cofreDelta };
+        } else if (existing?.cofre) {
+          return send(response, 400, { error: 'Movimentações do COFRE não podem ser editadas.' });
+        }
+      }
+      records.get(collection).set(id, data);
       return send(response, 200, { id });
     }
 
     if (request.method === 'DELETE' && route === 'records') {
       if (!collection || !id || !collections.has(collection)) return send(response, 400, { error: 'Registro inválido.' });
+      if (collection === 'config' && id === 'cofre') {
+        return send(response, 400, { error: 'O saldo-base do COFRE não pode ser excluído diretamente.' });
+      }
       const body = await parseBody(request);
       const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
       if (!reason || reason.length > 1000) {
@@ -342,6 +394,9 @@ export default async function devApiHandler(request, response) {
       }
       const data = records.get(collection).get(id);
       if (!data) return send(response, 404, { error: 'Registro não encontrado.' });
+      if (collection === 'lancamentos' && data.cofre && data.cofre !== 'manual') {
+        return send(response, 400, { error: 'Movimentações do COFRE não podem ser excluídas.' });
+      }
       deletionAudit.push({
         id: deletionAudit.length + 1,
         collection,

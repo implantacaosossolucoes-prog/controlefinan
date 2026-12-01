@@ -84,6 +84,17 @@ button:disabled{cursor:wait;opacity:.6}
 .item-actions{display:flex;align-items:center;gap:2px}
 .item .v{font-weight:700;white-space:nowrap}
 .x{border:0;background:none;color:var(--mut);cursor:pointer;padding:8px 10px;white-space:nowrap}
+.cofre-controls{display:flex;align-items:center;gap:9px;margin:12px 0}
+.cofre-primary{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:650;cursor:pointer}
+.cofre-form-actions,.cofre-record-actions{display:flex;align-items:center;gap:8px}
+.cofre-withdraw-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:8px 0}
+.cofre-manual-fields{grid-template-columns:minmax(0,440px)}
+.cofre-withdraw-submit{background:var(--in);border-color:var(--in);color:#fff;font-weight:650;cursor:pointer}
+.cofre-history .item{gap:12px;padding:12px 0}
+.cofre-history-actions{display:flex;align-items:center;gap:4px}
+.cofre-history-actions button{width:38px;height:38px;padding:6px;border:1px solid var(--bd);border-radius:9px;background:var(--bg);font-size:16px}
+.cofre-history-actions .record-edit{color:var(--ac)}
+.cofre-history-actions .delete-record{color:var(--out)}
 .toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}
 .toolbar input,.toolbar select{flex:1 1 160px}
 .secondary-button{cursor:pointer;border:1px solid var(--bd);background:var(--card)}
@@ -231,6 +242,10 @@ button:disabled{cursor:wait;opacity:.6}
   .sync-status{white-space:normal;text-align:right}
   .item{align-items:flex-start}
   .item-actions{flex-direction:column}
+  .cofre-withdraw-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .cofre-manual-fields{grid-template-columns:minmax(0,1fr)}
+  .cofre-withdraw-fields input:first-child{grid-column:1/-1}
+  .cofre-history-actions{flex-direction:row}
   .toolbar input,.toolbar select{flex-basis:100%}
   h1{font-size:20px}
   #calfForm .row{display:grid;grid-template-columns:minmax(0,1fr)}
@@ -707,24 +722,26 @@ button:disabled{cursor:wait;opacity:.6}
 <div class="card">
   <div class="top"><h2>🔒 COFRE · Saldo guardado</h2><b id="cofreBalance" class="in">R$ 0,00</b></div>
   <p style="color:var(--mut);margin:0 0 12px">O saldo mostra somente os valores guardados no COFRE. Cada depósito também é lançado como despesa no histórico de Lançamentos.</p>
-  <button type="button" id="cofreManualShow" class="secondary-button">Lançar saldo manual</button>
+  <div class="cofre-controls">
+    <button type="button" id="cofreManualShow" class="cofre-primary">＋ Lançar saldo manual</button>
+  </div>
   <div id="cofreManualForm" hidden>
     <h3 style="margin:14px 0 8px">Definir saldo total do COFRE</h3>
-    <div class="row"><input id="cofreManualAmount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Saldo atual R$"></div>
-    <small style="display:block;color:var(--mut);margin:0 0 8px">Atualiza o saldo guardado sem criar despesa ou lançamento financeiro.</small>
-    <div class="row"><button type="button" id="cofreManualSave">Salvar saldo</button><button type="button" id="cofreManualCancel" class="secondary-button">Cancelar</button></div>
+    <div class="cofre-withdraw-fields cofre-manual-fields"><input id="cofreManualAmount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Saldo total R$"></div>
+    <small style="display:block;color:var(--mut);margin:0 0 8px">O ajuste aparece no histórico do COFRE, mas não altera receitas ou despesas.</small>
+    <div class="cofre-form-actions"><button type="button" id="cofreManualSave" class="cofre-primary">Salvar saldo</button><button type="button" id="cofreManualCancel" class="secondary-button">Cancelar</button></div>
   </div>
   <div id="cofreWithdrawForm">
     <h3 style="margin:14px 0 8px">Retirar do COFRE</h3>
-    <div class="row">
+    <div class="cofre-withdraw-fields">
       <input id="cofreWithdrawDescription" maxlength="500" placeholder="Descrição (opcional)">
       <input id="cofreWithdrawAmount" type="number" inputmode="decimal" step="0.01" min="0" placeholder="Valor R$">
       <input id="cofreWithdrawDate" type="date" aria-label="Data da retirada">
     </div>
-    <button type="button" id="cofreWithdrawButton">Retirar para o saldo disponível</button>
+    <button type="button" id="cofreWithdrawButton" class="cofre-withdraw-submit">↓ Retirar para o saldo disponível</button>
   </div>
   <div class="top" style="margin-top:16px"><h3>Movimentações do COFRE</h3></div>
-  <div id="cofreHistory"></div>
+  <div id="cofreHistory" class="cofre-history" aria-live="polite"></div>
 </div>
 <div class="card" id="billCard">
   <div class="top"><h2>Contas a pagar</h2><b id="billTotal" class="out"></b></div>
@@ -918,10 +935,13 @@ const validDate=value=>{
 const notFuture=value=>validDate(value)&&value<=iso(new Date());
 function validateRecord(collection,data,id=''){
   if(collection==='lancamentos'){
+    const manualCofre=data.cofre==='manual';
     if(!['in','out'].includes(data.type))return 'Selecione entrada ou saída.';
-    if(!(Number.isFinite(data.value)&&data.value>0))return 'Informe um valor maior que zero.';
+    if(!(Number.isFinite(data.value)&&(manualCofre?data.value>=0:data.value>0)))return 'Informe um valor válido.';
     if(!validDate(data.date))return 'Informe uma data válida para o lançamento.';
-    if(data.cofre!==undefined&&(!['deposit','withdrawal'].includes(data.cofre)
+    if(manualCofre&&(data.type!=='in'||!Number.isFinite(data.cofreDelta)
+      ||data.cropSeasonId||data.cropPlotId))return 'O saldo manual do COFRE está inválido.';
+    if(data.cofre!==undefined&&!manualCofre&&(!['deposit','withdrawal'].includes(data.cofre)
       ||data.type!==(data.cofre==='deposit'?'out':'in')
       ||data.cropSeasonId||data.cropPlotId))return 'A movimentação do COFRE está inválida.';
     if(data.cropSeasonId&&!crops.some(c=>c.id===data.cropSeasonId&&c.kind==='safra'))return 'Selecione uma safra válida para vincular a despesa.';
@@ -1008,10 +1028,12 @@ function render(){
   renderCofre(finance);
   $('list').innerHTML=list.length?list.map(i=>{
     const [y,mo,d]=validDate(i.date)?i.date.split('-'):['','','Data inválida'];
-    const typeClass=i.type==='in'?'in':'out';
+    const typeClass=i.cofre==='manual'||i.type==='in'?'in':'out';
     const linkedSeason=cropById(i.cropSeasonId),linkedPlot=cropById(i.cropPlotId);
-    const cofreLabel=i.cofre==='deposit'?' · Depósito no COFRE':i.cofre==='withdrawal'?' · Retirada do COFRE':'';
-    return `<div class="item"><div class="d"><div>${esc(i.desc||'(sem descrição)')}</div><small>${d}/${mo}/${y}${cofreLabel}${i.cat?' · '+esc(i.cat):''}${i.who?' · '+esc(i.who):''}${linkedSeason?' · Safra: '+esc(linkedSeason.nome):''}${linkedPlot?' · Talhão: '+esc(linkedPlot.nome):''}</small></div><div class="v ${typeClass}">${i.type==='in'?'+':'−'} ${brl(Number.isFinite(i.value)?i.value:0)}</div>${canWrite&&!i.cofre?`<div class="item-actions"><button class="record-edit x" data-id="${esc(i.id)}" title="Editar lançamento" aria-label="Editar lançamento">✎</button><button class="delete-record x" data-id="${esc(i.id)}" title="Excluir lançamento" aria-label="Excluir lançamento">✕</button></div>`:''}</div>`}).join(''):'<div class="empty">'+(query?'Nenhum lançamento corresponde à busca.':'Nenhum lançamento neste mês.')+'</div>';
+    const cofreLabel=i.cofre==='deposit'?' · Depósito no COFRE':i.cofre==='withdrawal'?' · Retirada do COFRE':i.cofre==='manual'?' · Saldo manual do COFRE':'';
+    const amount=i.cofre==='manual'?`Saldo definido: ${brl(i.value)}`:`${i.type==='in'?'+':'−'} ${brl(Number.isFinite(i.value)?i.value:0)}`;
+    const canEdit=canWrite&&(!i.cofre||i.cofre==='manual');
+    return `<div class="item"><div class="d"><div>${esc(i.desc||'(sem descrição)')}</div><small>${d}/${mo}/${y}${cofreLabel}${i.cat?' · '+esc(i.cat):''}${i.who?' · '+esc(i.who):''}${linkedSeason?' · Safra: '+esc(linkedSeason.nome):''}${linkedPlot?' · Talhão: '+esc(linkedPlot.nome):''}</small></div><div class="v ${typeClass}">${amount}</div>${canEdit?`<div class="item-actions"><button class="record-edit x" data-id="${esc(i.id)}" title="${i.cofre==='manual'?'Editar saldo manual':'Editar lançamento'}" aria-label="${i.cofre==='manual'?'Editar saldo manual':'Editar lançamento'}">✎</button><button class="delete-record x" data-id="${esc(i.id)}" title="Excluir lançamento" aria-label="Excluir lançamento">✕</button></div>`:''}</div>`}).join(''):'<div class="empty">'+(query?'Nenhum lançamento corresponde à busca.':'Nenhum lançamento neste mês.')+'</div>';
   renderCropModule();
 }
 function renderCofre(finance=calculateFinance(initial,items,'',new Date(),cofreInitial)){
@@ -1019,12 +1041,13 @@ function renderCofre(finance=calculateFinance(initial,items,'',new Date(),cofreI
   $('cofreWithdrawForm').hidden=!canWrite;
   $('cofreManualShow').hidden=!canWrite||cofreManualFormOpen;
   $('cofreManualForm').hidden=!canWrite||!cofreManualFormOpen;
-  const transfers=items.filter(item=>item.cofre==='deposit'||item.cofre==='withdrawal')
+  const transfers=items.filter(item=>item.cofre==='deposit'||item.cofre==='withdrawal'||item.cofre==='manual')
     .sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.ts||0)-(a.ts||0));
   $('cofreHistory').innerHTML=transfers.length?transfers.map(item=>{
     const [year,month,day]=validDate(item.date)?item.date.split('-'):['','','Data inválida'];
-    const deposit=item.cofre==='deposit';
-    return `<div class="item"><div class="d"><div>${esc(item.desc|| (deposit?'Depósito no COFRE':'Retirada do COFRE'))}</div><small>${day}/${month}/${year}${item.who?' · '+esc(item.who):''}</small></div><div class="v ${deposit?'in':'out'}">${deposit?'+':'−'} ${brl(item.value)}</div></div>`;
+    const manual=item.cofre==='manual',deposit=item.cofre==='deposit';
+    const amount=manual?`Saldo definido: ${brl(item.value)}`:`${deposit?'+':'−'} ${brl(item.value)}`;
+    return `<div class="item"><div class="d"><div>${esc(item.desc||(manual?'Saldo manual do COFRE':deposit?'Depósito no COFRE':'Retirada do COFRE'))}</div><small>${day}/${month}/${year}${manual?' · Ajuste sem efeito em receitas/despesas':''}${item.who?' · '+esc(item.who):''}</small></div><div class="v ${manual||deposit?'in':'out'}">${amount}</div>${manual&&canWrite?`<div class="cofre-history-actions"><button type="button" class="record-edit" data-id="${esc(item.id)}" title="Editar saldo manual" aria-label="Editar saldo manual">✎</button><button type="button" class="delete-record" data-id="${esc(item.id)}" title="Excluir saldo manual" aria-label="Excluir saldo manual">✕</button></div>`:''}</div>`;
   }).join(''):'<div class="empty">Ainda não há movimentações no COFRE.</div>';
 }
 $('month').onchange=render;
@@ -2194,8 +2217,11 @@ function cropEditorFields(record){
 function openEditor(collection,record){
   if(!canWrite)return;
   recordEditor={collection,id:record.id,data:{...record}};
-  $('editorTitle').textContent=collection==='lavouras'?`Editar ${record.kind==='talhao'?'talhão':record.kind==='safra'?'safra':record.kind==='insumo'?'insumo':'atividade'}`:editorTitles[collection];
-  const fields=collection==='lavouras'?cropEditorFields(record):editorFields[collection];
+  const manualCofre=collection==='lancamentos'&&record.cofre==='manual';
+  $('editorTitle').textContent=manualCofre?'Editar saldo manual do COFRE':collection==='lavouras'?`Editar ${record.kind==='talhao'?'talhão':record.kind==='safra'?'safra':record.kind==='insumo'?'insumo':'atividade'}`:editorTitles[collection];
+  const fields=manualCofre
+    ?[['value','Saldo total do COFRE (R$)','number'],['desc','Descrição','text'],['date','Data','date'],['who','Responsável','text','',false]]
+    :collection==='lavouras'?cropEditorFields(record):editorFields[collection];
   $('editorFields').innerHTML=fields.map(([name,label,inputType,keyboardMode,required=true])=>{
     const value=record[name]??'';
     const choices=inputType==='select'?[['in','Entrada'],['out','Saída']]
@@ -2208,7 +2234,7 @@ function openEditor(collection,record){
       :null;
     if(choices)return `<label class="edit-field">${label}<select name="${name}"${required?' required':''}>${inputType==='cropSeason'||inputType==='cropInput'?`<option value=""${value?'':' selected'}>Não informado</option>`:''}${choices.map(([key,text])=>`<option value="${esc(key)}"${value===key?' selected':''}>${esc(text)}</option>`).join('')}</select></label>`;
     const isNumber=['number','cropMinimum','cropRain','cropLatitude','cropLongitude'].includes(inputType),inputTypeName=isNumber?'number':inputType;
-    const minimum=inputType==='cropRain'||inputType==='cropMinimum'?'0':inputType==='cropLatitude'?'-90':inputType==='cropLongitude'?'-180':'0.01';
+    const minimum=inputType==='cropRain'||inputType==='cropMinimum'||manualCofre&&name==='value'?'0':inputType==='cropLatitude'?'-90':inputType==='cropLongitude'?'-180':'0.01';
     const maximum=inputType==='cropLatitude'?' max="90"':inputType==='cropLongitude'?' max="180"':'';
     const step=inputType==='cropLatitude'||inputType==='cropLongitude'?'0.000001':inputType==='number'&&name==='areaHa'?'0.0001':'0.01';
     const numberAttrs=isNumber?` inputmode="decimal" min="${minimum}"${maximum} step="${step}"`:'';
@@ -2286,7 +2312,7 @@ function downloadFile(filename,content,type){
 function allExportRows(){
   return [
     {tipo:'Saldo inicial',data:'',descricao:'Saldo inicial',brinco:'',categoria:'',valor:initial,status:'',responsavel:''},
-    ...items.map(i=>({tipo:i.cofre==='deposit'?'Depósito no COFRE':i.cofre==='withdrawal'?'Retirada do COFRE':i.type==='in'?'Entrada':'Saída',data:i.date,descricao:i.desc||'',brinco:'',categoria:i.cat||(i.cofre==='deposit'?'COFRE':''),valor:i.value,cultura:cropCultureLabels[cropById(i.cropSeasonId)?.cultura]||'',safra:cropById(i.cropSeasonId)?.nome||'',talhao:cropById(i.cropPlotId)?.nome||'',status:'',responsavel:i.who||''})),
+    ...items.map(i=>({tipo:i.cofre==='deposit'?'Depósito no COFRE':i.cofre==='withdrawal'?'Retirada do COFRE':i.cofre==='manual'?'Saldo manual do COFRE':i.type==='in'?'Entrada':'Saída',data:i.date,descricao:i.desc||'',brinco:'',categoria:i.cat||(i.cofre==='deposit'||i.cofre==='manual'?'COFRE':''),valor:i.value,cultura:cropCultureLabels[cropById(i.cropSeasonId)?.cultura]||'',safra:cropById(i.cropSeasonId)?.nome||'',talhao:cropById(i.cropPlotId)?.nome||'',status:'',responsavel:i.who||''})),
     ...bills.map(b=>({tipo:'Conta a pagar',data:b.due,descricao:b.desc||'',brinco:'',categoria:'',valor:b.value,status:b.due<iso(new Date())?'Vencida':'Pendente',responsavel:''})),
     ...cows.map(c=>({tipo:'Vaca',data:c.cio,descricao:c.nome||'',touro:c.touro||'',brinco:'',categoria:'',valor:'',data_parto:c.partoRealizado||'',observacoes_bezerro:c.observacoesBezerro||'',status:c.partoRealizado?'Parto registrado '+dd(c.partoRealizado):'Parto previsto '+dd(c.parto),responsavel:''})),
     ...calves.map(c=>({tipo:'Bezerro',data:c.nascimento,descricao:c.descricao||'',touro:'',brinco:c.brinco||'',categoria:'',valor:'',status:'',responsavel:''})),
@@ -2346,6 +2372,7 @@ const activityNames={
   luser:'Usuário',lpass:'Senha',who:'Responsável',desc:'Descrição',val:'Valor',cat:'Categoria',
   date:'Data',month:'Mês',dashboardMonth:'Período',cofreWithdrawDescription:'Descrição da retirada do COFRE',
   cofreWithdrawAmount:'Valor da retirada do COFRE',cofreWithdrawDate:'Data da retirada do COFRE',
+  cofreManualAmount:'Saldo total do COFRE',
   bdesc:'Descrição da conta',bval:'Valor da conta',
   bdue:'Vencimento',  cname:'Nome ou brinco da vaca',cbull:'Touro da vaca',cdate:'Data do cio',calfDescription:'Descrição do bezerro',
   calfBirth:'Nascimento do bezerro',calfTag:'Brinco do bezerro',auditSearch:'Busca no histórico de exclusões',
@@ -2354,7 +2381,8 @@ const activityNames={
   activityUser:'Usuário dos logs',activityFrom:'Data inicial dos logs',activityTo:'Data final dos logs',
   deleteReason:'Justificativa da exclusão',editorSave:'Salvar alterações',editorCancel:'Cancelar edição',
   badd:'Adicionar conta',cadd:'Registrar cio',calfAdd:'Salvar bezerro',add:'Lançar registro',
-  cofreWithdrawButton:'Retirar valor do COFRE'
+  cofreWithdrawButton:'Retirar valor do COFRE',cofreManualShow:'Lançar saldo manual',
+  cofreManualSave:'Salvar saldo manual',cofreManualCancel:'Cancelar saldo manual'
 };
 function humanizeActivityName(value){
   if(!value)return '';
@@ -2599,7 +2627,7 @@ $('deleteForm').onsubmit=async event=>{
   }catch(error){note('Não foi possível excluir o registro: '+error.message)}
   finally{$('deleteConfirm').disabled=false}
 };
-$('list').onclick=async e=>{
+function handleMovementActions(e){
   const edit=e.target.closest('.record-edit');
   if(edit){const item=items.find(x=>x.id===edit.dataset.id);if(item)openEditor('lancamentos',item);return}
   const b=e.target.closest('.delete-record');
@@ -2612,8 +2640,16 @@ $('list').onclick=async e=>{
   }
   const item=items.find(record=>record.id===b.dataset.id);
   armed=null;
-  openRecordDeletion('lancamentos',b.dataset.id,item?.desc||'Lançamento','✅ Lançamento excluído.');
-};
+  const manual=item?.cofre==='manual';
+  openRecordDeletion(
+    'lancamentos',
+    b.dataset.id,
+    manual?'Saldo manual do COFRE':item?.desc||'Lançamento',
+    manual?'✅ Saldo manual do COFRE excluído.':'✅ Lançamento excluído.'
+  );
+}
+$('list').onclick=handleMovementActions;
+$('cofreHistory').onclick=handleMovementActions;
 
 $('add').onclick=()=>{
   const v=parseFloat($('val').value);
