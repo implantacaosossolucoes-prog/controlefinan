@@ -36,7 +36,7 @@ test('monthly indicators, accumulated balance and trend reconcile with movements
   assert.equal(allTime.accumulated, 1390);
 });
 
-test('COFRE transfers change available and saved balances without counting as income or expense', () => {
+test('COFRE deposits count as expenses while withdrawals only restore available balance', () => {
   const items = [
     { type: 'in', value: 500, date: '2026-03-01' },
     { type: 'out', value: 100, date: '2026-03-02', cofre: 'deposit' },
@@ -51,6 +51,18 @@ test('COFRE transfers change available and saved balances without counting as in
   assert.equal(result.accumulated, 575);
   assert.equal(result.cofreBalance, 75);
   assert.deepEqual(result.categories, { COFRE: 100, Alimentação: 50 });
+});
+
+test('manual COFRE opening balance is combined with later deposits and withdrawals', () => {
+  const items = [
+    { type: 'out', value: 100, date: '2026-03-02', cofre: 'deposit' },
+    { type: 'in', value: 30, date: '2026-03-03', cofre: 'withdrawal' }
+  ];
+  const result = calculateFinance(0, items, '', new Date(2026, 2, 1), 250);
+  assert.equal(result.cofreBalance, 320);
+  assert.equal(result.income, 0);
+  assert.equal(result.expenses, 100);
+  assert.equal(validateRecordData('config', 'cofre', { value: 250 }), null);
 });
 
 test('CSV escaping quotes cells and prevents formula execution in text', () => {

@@ -230,6 +230,23 @@ export default async function devApiHandler(request, response) {
       return send(response, 200, { id: movementId });
     }
 
+    if (request.method === 'POST' && route === 'cofre-set-balance') {
+      const body = await parseBody(request);
+      if (!Number.isFinite(body.balance) || body.balance < 0 || body.balance > 1_000_000_000_000) {
+        return send(response, 400, { error: 'Informe um saldo manual válido para o COFRE.' });
+      }
+      let transactionBalance = 0;
+      for (const movement of records.get('lancamentos').values()) {
+        if (movement.cofre === 'deposit' && movement.type === 'out' && typeof movement.value === 'number') {
+          transactionBalance += movement.value;
+        } else if (movement.cofre === 'withdrawal' && movement.type === 'in' && typeof movement.value === 'number') {
+          transactionBalance -= movement.value;
+        }
+      }
+      records.get('config').set('cofre', { value: body.balance - transactionBalance });
+      return send(response, 200, { balance: body.balance });
+    }
+
     if (route === 'calf-photos') {
       const calfId = url.searchParams.get('calfId');
       const kind = url.searchParams.get('kind');

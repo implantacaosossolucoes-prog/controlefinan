@@ -307,6 +307,7 @@ export default async function handler(request, response) {
       restore: ['POST'],
       'pay-bill': ['POST'],
       'cofre-withdraw': ['POST'],
+      'cofre-set-balance': ['POST'],
       'calf-photos': ['GET', 'POST', 'DELETE'],
       'maps-config': ['GET'],
       weather: ['GET']
@@ -589,6 +590,18 @@ export default async function handler(request, response) {
         throw error;
       }
       return send(response, 201, { id: recordId });
+    }
+
+    if (request.method === 'POST' && route === 'cofre-set-balance') {
+      if (!Number.isFinite(body.balance) || body.balance < 0 || body.balance > 1_000_000_000_000) {
+        return send(response, 400, { error: 'Informe um saldo manual válido para o COFRE.' });
+      }
+      await supabaseRequest('/rpc/set_cofre_balance', {
+        method: 'POST',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({ p_balance: body.balance })
+      });
+      return send(response, 200, { balance: body.balance });
     }
 
     if (request.method === 'GET' && route === 'records') {

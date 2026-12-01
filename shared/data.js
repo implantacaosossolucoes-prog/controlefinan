@@ -42,7 +42,7 @@ export function validateRecordData(collection, id, data, today = new Date()) {
   if (data.ts !== undefined && (!Number.isFinite(data.ts) || data.ts < 0)) return 'invalid-timestamp';
 
   if (collection === 'config') {
-    return id === 'saldo' && validAmount(data.value) ? null : 'invalid-config';
+    return ['saldo', 'cofre'].includes(id) && validAmount(data.value) ? null : 'invalid-config';
   }
   if (collection === 'lancamentos') {
     if (!['in', 'out'].includes(data.type) || !validAmount(data.value, true)
@@ -170,10 +170,10 @@ export function prepareBackup(backup, today = new Date()) {
   return records;
 }
 
-export function calculateFinance(initial, items, selectedMonth = '', now = new Date()) {
+export function calculateFinance(initial, items, selectedMonth = '', now = new Date(), cofreInitial = 0) {
   let income = 0;
   let expenses = 0;
-  let cofreBalance = 0;
+  let cofreBalance = Number.isFinite(cofreInitial) ? cofreInitial : 0;
   const categories = {};
   const periodItems = items.filter(item => !selectedMonth
     || (typeof item.date === 'string' && item.date.startsWith(selectedMonth)));

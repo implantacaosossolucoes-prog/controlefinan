@@ -593,6 +593,29 @@ test('COFRE withdrawals are checked and recorded by one transactional RPC', asyn
   }
 });
 
+test('manual COFRE balance is set through a validated atomic RPC', async () => {
+  const cookie = await loginCookie();
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), options });
+    return new Response(null, { status: 204 });
+  };
+  try {
+    const invalid = await request('POST', '/api/cofre-set-balance', { balance: -1 }, cookie);
+    assert.equal(invalid.statusCode, 400);
+    assert.equal(calls.length, 0);
+
+    const response = await request('POST', '/api/cofre-set-balance', { balance: 425.5 }, cookie);
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json(), { balance: 425.5 });
+    assert.match(calls[0].url, /\/rest\/v1\/rpc\/set_cofre_balance$/);
+    assert.deepEqual(JSON.parse(calls[0].options.body), { p_balance: 425.5 });
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test('COFRE withdrawals report insufficient funds and cannot bypass the atomic route', async () => {
   const cookie = await loginCookie();
   const previousFetch = globalThis.fetch;

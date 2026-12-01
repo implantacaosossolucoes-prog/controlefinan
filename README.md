@@ -8,7 +8,7 @@ Aplicativo financeiro com dados compartilhados entre dispositivos usando Supabas
 2. No **SQL Editor**, execute [`supabase/schema.sql`](./supabase/schema.sql) para criar as tabelas compartilhadas e de auditoria, o bucket privado de fotos, bloquear o acesso direto de usuários anônimos/autenticados e instalar as funções transacionais de restauração, pagamento, exclusão e registro de atividades. O script também configura o trigger de atualização de `updated_at`. Reexecutá-lo não apaga os registros nem os históricos.
 3. Em **Project Settings → API**, copie a URL do projeto e a chave `service_role`. Essa chave é secreta: configure-a somente no Vercel e nunca a coloque no HTML, em variáveis `VITE_*` ou no Git.
 
-Ao atualizar uma instalação existente para incluir o módulo de lavouras, o histórico de localização ou as retiradas do COFRE, execute novamente o `supabase/schema.sql` atualizado no SQL Editor para criar as estruturas e funções necessárias. A execução não apaga os registros nem os históricos.
+Ao atualizar uma instalação existente para incluir o módulo de lavouras, o histórico de localização, as retiradas ou o saldo manual do COFRE, execute novamente o `supabase/schema.sql` atualizado no SQL Editor para criar as estruturas e funções necessárias. A execução não apaga os registros nem os históricos.
 
 ## Configuração do Vercel
 

@@ -294,7 +294,11 @@ begin
 
   perform pg_advisory_xact_lock(hashtext('controlefinan.cofre')::bigint);
 
-  select coalesce(sum(
+  select coalesce((
+    select (data ->> 'value')::numeric
+    from public.records
+    where collection = 'config' and id = 'cofre'
+  ), 0) + coalesce(sum(
     case
       when data ->> 'cofre' = 'deposit'
         and data ->> 'type' = 'out'
@@ -322,6 +326,49 @@ end;
 $$;
 revoke all on function public.withdraw_cofre(text, jsonb) from public, anon, authenticated;
 grant execute on function public.withdraw_cofre(text, jsonb) to service_role;
+
+create or replace function public.set_cofre_balance(p_balance numeric)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  transaction_balance numeric;
+  opening_balance numeric;
+begin
+  if p_balance is null or p_balance < 0 or p_balance > 1000000000000 then
+    raise exception 'Invalid cofre balance';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtext('controlefinan.cofre')::bigint);
+
+  select coalesce(sum(
+    case
+      when data ->> 'cofre' = 'deposit'
+        and data ->> 'type' = 'out'
+        and jsonb_typeof(data -> 'value') = 'number'
+        then (data ->> 'value')::numeric
+      when data ->> 'cofre' = 'withdrawal'
+        and data ->> 'type' = 'in'
+        and jsonb_typeof(data -> 'value') = 'number'
+        then -(data ->> 'value')::numeric
+      else 0
+    end
+  ), 0)
+  into transaction_balance
+  from public.records
+  where collection = 'lancamentos'
+    and data ->> 'cofre' in ('deposit', 'withdrawal');
+
+  opening_balance := p_balance - transaction_balance;
+  insert into public.records (collection, id, data)
+  values ('config', 'cofre', jsonb_build_object('value', opening_balance))
+  on conflict (collection, id) do update
+  set data = excluded.data;
+end;
+$$;
+revoke all on function public.set_cofre_balance(numeric) from public, anon, authenticated;
+grant execute on function public.set_cofre_balance(numeric) to service_role;
 
 create or replace function public.set_records_updated_at()
 returns trigger
