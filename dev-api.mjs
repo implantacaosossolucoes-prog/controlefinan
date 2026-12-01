@@ -264,6 +264,13 @@ export default async function devApiHandler(request, response) {
         return send(response, 200, { saved: true, field, version });
       }
 
+      if (request.method === 'DELETE') {
+        calfPhotos.delete(key);
+        delete calf[field];
+        delete calf[`${field}Version`];
+        return send(response, 200, { deleted: true, field });
+      }
+
       if (request.method === 'GET') {
         const image = calfPhotos.get(key);
         if (!calf[field] || !image) return send(response, 404, { error: 'Foto não cadastrada.' });
@@ -275,7 +282,7 @@ export default async function devApiHandler(request, response) {
         return;
       }
 
-      return send(response, 405, { error: 'Método não permitido.' }, { Allow: 'GET, POST' });
+      return send(response, 405, { error: 'Método não permitido.' }, { Allow: 'GET, POST, DELETE' });
     }
 
     const collection = url.searchParams.get('collection');

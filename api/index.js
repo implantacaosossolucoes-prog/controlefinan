@@ -297,7 +297,7 @@ export default async function handler(request, response) {
       'location-history': ['GET', 'POST'],
       restore: ['POST'],
       'pay-bill': ['POST'],
-      'calf-photos': ['GET', 'POST'],
+      'calf-photos': ['GET', 'POST', 'DELETE'],
       'maps-config': ['GET'],
       weather: ['GET']
     };
@@ -520,6 +520,26 @@ export default async function handler(request, response) {
         return send(response, 200, { saved: true, field, version });
       }
 
+      if (request.method === 'DELETE') {
+        const data = await getCalfData(calfId);
+        if (!data) return send(response, 404, { error: 'Bezerro não encontrado.' });
+        const updatedData = { ...data };
+        delete updatedData[field];
+        delete updatedData[`${field}Version`];
+        const key = calfPhotoKey(calfId, kind);
+        await supabaseStorageRequest(`/object/${photoBucket}`, {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prefixes: [key] })
+        });
+        await supabaseRequest('?on_conflict=collection,id', {
+          method: 'POST',
+          headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+          body: JSON.stringify({ collection: 'bezerros', id: calfId, data: updatedData })
+        });
+        return send(response, 200, { deleted: true, field });
+      }
+
       if (request.method === 'GET') {
         const data = await getCalfData(calfId);
         if (!data || !data[field]) return send(response, 404, { error: 'Foto não cadastrada.' });
@@ -529,7 +549,7 @@ export default async function handler(request, response) {
         return sendPhoto(response, image);
       }
 
-      return send(response, 405, { error: 'Método não permitido.' }, { Allow: 'GET, POST' });
+      return send(response, 405, { error: 'Método não permitido.' }, { Allow: 'GET, POST, DELETE' });
     }
 
     const body = ['POST', 'PUT', 'DELETE'].includes(request.method) ? await parseBody(request) : {};

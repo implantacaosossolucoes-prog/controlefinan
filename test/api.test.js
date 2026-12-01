@@ -313,6 +313,52 @@ test('photo access is denied if the calf record no longer exists', async () => {
   }
 });
 
+test('deleting a calf photo removes only that image and its metadata', async () => {
+  const calfId = '123e4567-e89b-42d3-a456-426614174000';
+  const cookie = await loginCookie();
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (target, options) => {
+    calls.push({ url: String(target), options });
+    if (calls.length === 1) {
+      return new Response(JSON.stringify([{
+        data: {
+          descricao: 'Bezerro',
+          photoAnimal: true,
+          photoAnimalVersion: 'animal-version',
+          photoTag: true,
+          photoTagVersion: 'tag-version'
+        }
+      }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response(null, { status: 204 });
+  };
+  try {
+    const response = await request(
+      'DELETE',
+      `/api/calf-photos?calfId=${calfId}&kind=animal`,
+      undefined,
+      cookie
+    );
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json(), { deleted: true, field: 'photoAnimal' });
+    assert.equal(calls.length, 3);
+    assert.match(calls[0].url, /\/rest\/v1\/records\?/);
+    assert.match(calls[1].url, /\/storage\/v1\/object\/animal-photos$/);
+    assert.deepEqual(JSON.parse(calls[1].options.body), {
+      prefixes: [`bezerros/${calfId}/animal.jpg`]
+    });
+    assert.match(calls[2].url, /\/rest\/v1\/records\?on_conflict=collection,id$/);
+    const updated = JSON.parse(calls[2].options.body).data;
+    assert.equal(updated.photoAnimal, undefined);
+    assert.equal(updated.photoAnimalVersion, undefined);
+    assert.equal(updated.photoTag, true);
+    assert.equal(updated.photoTagVersion, 'tag-version');
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test('maps configuration is only available to authenticated sessions', async () => {
   const anonymous = await request('GET', '/api/maps-config');
   assert.equal(anonymous.statusCode, 401);
